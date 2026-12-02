@@ -92,6 +92,7 @@ button{background:var(--panel);color:var(--text);border:1px solid var(--line);bo
   <div class="controls">
     <label>BUY only when chance of profit 2 min after buying ≥ <input type="number" id="thr" value="70" min="50" max="95" step="5">% and expected profit is positive</label>
     <label><input type="checkbox" id="sound"> Beep on new signal</label>
+    <label><input type="checkbox" id="wake"> Keep screen on</label>
     <button id="clear">Clear history</button>
   </div>
   <div class="cards" id="cards"></div>
@@ -110,7 +111,7 @@ button{background:var(--panel);color:var(--text);border:1px solid var(--line);bo
     A positive gap means the model rates that side higher than the market does. Treat gaps as information, not buy signals: backtests found no gap rule that made money after fees.
     <b>5-minute accuracy</b>, tested on 603 recent windows the model was never tuned on: 58.5% at the open, 71% with 4 min left, 79% with 3, 83% with 2, 92% with 1.
     Momentum, volatility tuning and blending in the market's odds didn't beat that out of sample. Rows marked * were logged before Polymarket posted the official price to beat, so the model used its own estimate.
-    The 10-minute window has no Polymarket market, so it shows the model only. None of this is financial advice. Keep this tab open: history only records while it runs.
+    The 10-minute window has no Polymarket market, so it shows the model only. None of this is financial advice. Keep this page open and on screen: browsers pause background pages, so checkpoints are only logged while it's visible ("Keep screen on" helps on phones).
   </p>
 </main>
 <script>
@@ -514,6 +515,18 @@ function renderStats(){
 
 $("clear").onclick=()=>{if(confirm("Delete all tracked history on this computer?")){hist={};store.set("btcud_hist",hist);location.reload()}};
 $("thr").value=store.get("btcud_thr2",70);$("thr").onchange=()=>store.set("btcud_thr2",+$("thr").value);
+// Screen wake lock: phones and browsers pause background pages, which would skip checkpoints.
+let wakeLock=null;
+async function applyWake(){
+  try{
+    if($("wake").checked&&document.visibilityState==="visible"&&"wakeLock" in navigator){if(!wakeLock)wakeLock=await navigator.wakeLock.request("screen");wakeLock.addEventListener("release",()=>{wakeLock=null})}
+    else if(!$("wake").checked&&wakeLock){await wakeLock.release();wakeLock=null}
+  }catch(e){wakeLock=null}
+}
+$("wake").checked=store.get("btcud_wake",false);
+$("wake").onchange=()=>{store.set("btcud_wake",$("wake").checked);applyWake()};
+document.addEventListener("visibilitychange",applyWake);
+document.addEventListener("click",applyWake,{once:true});
 $("sound").checked=store.get("btcud_sound",false);$("sound").onchange=()=>store.set("btcud_sound",$("sound").checked);
 
 (async function boot(){
