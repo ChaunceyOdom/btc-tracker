@@ -55,6 +55,11 @@ main{padding:16px 20px;display:grid;grid-template-columns:minmax(0,1fr);gap:16px
 .action.hold{background:color-mix(in srgb,var(--accent) 18%,transparent);color:var(--accent)}
 .action small{display:block;font:500 11px system-ui,sans-serif;letter-spacing:0;opacity:.9;margin-top:2px}
 #card-5m .action{font-size:34px}
+.ride{margin-top:10px;padding:12px 14px;border-radius:10px;border:2px solid var(--line);display:grid;gap:4px}
+.ride .rl{font:800 22px var(--mono);letter-spacing:.02em}
+.ride.up{border-color:var(--up)}.ride.up .rl{color:var(--up)}
+.ride.down{border-color:var(--down)}.ride.down .rl{color:var(--down)}
+.ride small{color:var(--muted);font-size:12px}
 .signal{margin-top:10px;padding:10px;border-radius:8px;border:1px dashed var(--line);font-size:13px}
 .signal.go{border:1px solid var(--warn);background:color-mix(in srgb,var(--warn) 10%,transparent)}
 .signal.exit{border:1px solid var(--accent);background:color-mix(in srgb,var(--accent) 10%,transparent)}
@@ -390,6 +395,45 @@ function signalFor(w,thr){
   return A("WAIT","",info+` BUY needs ≥ ${fmt(thr*100,0)}% and a positive expected profit.`);
 }
 
+// RIDE: which side to hold to the end, every second.
+// Likely winner = the side the model gives > 50%. Value side = the side whose model chance minus ask minus taker fee
+// is at least RIDE_MIN (3¢): the expected profit per share if bought now and held to settlement.
+// Live replay (23 windows, Dec 2): riding the first value side from the open won 17/23 (+21¢/share avg),
+// but after the official price to beat was posted it was noise. One afternoon only: unproven.
+const RIDE_MIN=0.03;
+function rideFor(w){
+  if(w.q==null||!w.poly||w.ask==null||w.bid==null)return null;
+  const tau=w.end-Date.now()/1000;
+  const ua=w.ask, da=1-w.bid;
+  const eu=w.q-ua-fee(ua), ed=(1-w.q)-da-fee(da);
+  const fav=w.q>=0.5?"UP":"DOWN", favP=Math.max(w.q,1-w.q);
+  const valSide=tau<15?null:(eu>=ed?(eu>=RIDE_MIN?"UP":null):(ed>=RIDE_MIN?"DOWN":null));
+  return {fav,favP,eu,ed,ua,da,valSide,est:w.ptbSrc!=="Polymarket"};
+}
+function renderRide(w,el){
+  const box=el.querySelector(".ride");if(!box)return;
+  if(!w.poly||w.dur!=="5m"){box.style.display="none";return}  // only tested on 5-minute windows
+  const r=rideFor(w);
+  if(!r){box.className="ride";box.innerHTML=`<span class="rl">RIDE: —</span><small>Waiting for prices and the order book.</small>`;return}
+  const c=v=>`${v>=0?"+":""}${fmt(v*100,1)}¢`, arrow=s=>s==="UP"?"▲ UP":"▼ DOWN";
+  const est=r.est?" Price to beat is still our estimate.":"";
+  if(r.valSide){
+    const ev=r.valSide==="UP"?r.eu:r.ed, px=r.valSide==="UP"?r.ua:r.da, p=r.valSide==="UP"?w.q:1-w.q;
+    box.className="ride "+r.valSide.toLowerCase();
+    box.innerHTML=`<span class="rl">RIDE ${arrow(r.valSide)}</span>`+
+      `<span>Model ${fmt(p*100,0)}% vs ${fmt(px*100,0)}¢ ask: <b>${c(ev)}/share</b> expected if held to the end.</span>`+
+      `<small>Likely winner: ${arrow(r.fav)} ${fmt(r.favP*100,0)}%.${est} Unproven: won 17 of 23 windows from the open in one afternoon's replay. Paper-traded below.</small>`;
+  }else{
+    box.className="ride";
+    box.innerHTML=`<span class="rl">RIDE: NO VALUE</span>`+
+      `<span>Likely winner ${arrow(r.fav)} ${fmt(r.favP*100,0)}%, but it's priced in. Hold to the end: Up ${c(r.eu)} · Down ${c(r.ed)} per share.</span>`+
+      `<small>${est.trim()||"Shows a side when one is at least 3¢ underpriced after fees."}</small>`;
+  }
+  // paper-trade: first value side of each window, bought at the ask, held to the official result
+  const h=hist[w.key];
+  if(r.valSide&&!h.ride){h.ride={side:r.valSide,px:r.valSide==="UP"?r.ua:r.da,t:Math.floor(Date.now()/1000),est:r.est};store.set("btcud_hist",hist)}
+}
+
 function render(w,tau,thr){
   let el=$("card-"+w.dur);
   if(!el){
@@ -401,6 +445,7 @@ function render(w,tau,thr){
       <div class="bar"><i></i><em></em></div>
       <div class="call"></div>
       <div class="row mkt"><span>Polymarket Up bid / ask</span><span class="ba"></span></div>
+      <div class="ride"></div>
       <div class="action"></div>
       <div class="signal"></div>
       <div class="hold">Bought? Enter it for SELL/HOLD: <select><option value="">none</option><option>UP</option><option>DOWN</option></select> @ <input type="number" min="1" max="99" step="1" placeholder="¢"> <button>Set</button></div>
@@ -426,6 +471,7 @@ function render(w,tau,thr){
   }
   const c1=v=>v==null?"—":fmt(v*100,1)+"¢";
   el.querySelector(".ba").textContent=`${c1(w.bid)} / ${c1(w.ask)}`;
+  renderRide(w,el);
   const s=signalFor(w,thr), sg=el.querySelector(".signal");sg.className="signal "+s.cls;sg.innerHTML=s.html;
   const ab=el.querySelector(".action");ab.className="action "+s.action.toLowerCase().replace(" ","");
   ab.innerHTML=s.action+(s.action.startsWith("BUY")?"<small>unproven signal, see note</small>":"");
@@ -510,6 +556,10 @@ function renderStats(){
   out.push(`<tr><th colspan="6" style="text-align:left;color:var(--text)">BUY signals, paper-traded (1 share, bought at the ask, sold at the real bid 2 min later, both fees)</th></tr>`);
   out.push(pt.length?`<tr><td colspan="6" style="text-align:left">${pt.length} trades · profitable ${pt.filter(x=>x>0).length} · total ${pt.reduce((a,b)=>a+b,0)>=0?"+":""}$${fmt(pt.reduce((a,b)=>a+b,0),2)} · avg ${fmt(pt.reduce((a,b)=>a+b,0)/pt.length*100,1)}¢/share</td></tr>`
     :`<tr><td colspan="6" style="text-align:left">No completed BUY signals yet.</td></tr>`);
+  const rd=Object.values(hist).filter(h=>h.ride&&h.official!=null).map(h=>((h.ride.side==="UP")===(h.official===1)?1:0)-h.ride.px-fee(h.ride.px));
+  out.push(`<tr><th colspan="6" style="text-align:left;color:var(--text)">RIDE signals, paper-traded (first value side each window, 1 share at the ask, held to the official result)</th></tr>`);
+  out.push(rd.length?`<tr><td colspan="6" style="text-align:left">${rd.length} windows · won ${rd.filter(x=>x>0).length} · total ${rd.reduce((a,b)=>a+b,0)>=0?"+":""}$${fmt(rd.reduce((a,b)=>a+b,0),2)} · avg ${fmt(rd.reduce((a,b)=>a+b,0)/rd.length*100,1)}¢/share</td></tr>`
+    :`<tr><td colspan="6" style="text-align:left">No settled RIDE signals yet.</td></tr>`);
   $("stats").innerHTML=out.join("");
 }
 
