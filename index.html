@@ -414,7 +414,10 @@ function renderRide(w,el){
   const box=el.querySelector(".ride");if(!box)return;
   if(!w.poly||w.dur!=="5m"){box.style.display="none";return}  // only tested on 5-minute windows
   const r=rideFor(w);
-  if(!r){box.className="ride";box.innerHTML=`<span class="rl">RIDE: —</span><small>Waiting for prices and the order book.</small>`;return}
+  if(!r){
+    const why=w.q==null?"Waiting for prices.":(w.ask==null&&w.bid==null)?"Order book empty or loading.":
+      `One side of the order book is empty (no ${w.ask==null?"Up sellers":"Up buyers"}), so there's no price to ride at. This usually means the market has all but decided the window.`;
+    box.className="ride";box.innerHTML=`<span class="rl">RIDE: —</span><small>${why}</small>`;return}
   const c=v=>`${v>=0?"+":""}${fmt(v*100,1)}¢`, arrow=s=>s==="UP"?"▲ UP":"▼ DOWN";
   const est=r.est?" Price to beat is still our estimate.":"";
   if(r.valSide){
